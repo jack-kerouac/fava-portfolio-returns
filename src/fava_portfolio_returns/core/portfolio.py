@@ -67,6 +67,7 @@ class Portfolio:
     beangrow_cfg: Any
     account_data_map: dict[Account, AccountData]  # list of investments defined in beangrow config
     investments_config: InvestmentsConfig
+    filename: str
 
     def __init__(
         self,
@@ -76,6 +77,7 @@ class Portfolio:
         beangrow_debug_dir: Optional[Path] = None,
     ):
         dcontext = options_map["dcontext"]
+        self.filename = options_map["filename"]
         accounts = getters.get_accounts(entries)
         price_map = prices.build_price_map(entries)
         self.pricer = Pricer(price_map)
@@ -120,7 +122,7 @@ class Portfolio:
         missing_prices: list[dict] = []
         commands: list[str] = []
         for date, group in itertools.groupby(required_prices, key=lambda x: x[0][1]):
-            sources = []
+            has_source = False
             for (currency, required_date), found_dates in group:
                 if len(found_dates) != 1:
                     raise ValueError(f"Found multiple prices for {currency} on {required_date}: {found_dates}")
@@ -144,11 +146,14 @@ class Portfolio:
                         "daysLate": days_late,
                     }
                 )
-                source = commodity_sources.get(currency)
-                if source:
-                    sources.append(f"'{source}'")
-            if sources:
-                commands.append(f"bean-price -d '{date}' -e {' '.join(sources)}")
+                if commodity_sources.get(currency):
+                    has_source = True
+            if has_source:
+                # Point bean-price at the ledger file (rather than using -e/--expressions with the raw
+                # "price" metadata) so it resolves prices against the *declared* commodity. -e has no
+                # ledger context, so it names the fetched price after the source's ticker symbol instead
+                # (e.g. "IQQE.DE"), producing a price directive for a commodity Beancount never uses.
+                commands.append(f"bean-price -d '{date}' '{self.filename}'")
         return missing_prices, commands
 
 

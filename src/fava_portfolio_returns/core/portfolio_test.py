@@ -26,6 +26,19 @@ plugin "beancount.plugins.implicit_prices"
 2020-11-01 price CORP 2 USD
 """
 
+LEDGER_CORP_WITH_PRICE_SOURCE = """
+plugin "beancount.plugins.auto_accounts"
+plugin "beancount.plugins.implicit_prices"
+
+2020-01-01 commodity CORP
+  name: "Example Stock"
+  price: "USD:yahoo/CORP.US"
+
+2020-01-01 * "Buy 100 CORP @ 1 USD"
+  Assets:Cash                           -100.00 USD
+  Assets:CORP                               100 CORP {1 USD}
+"""
+
 
 class TestPortfolio(unittest.TestCase):
     def test_read(self):
@@ -142,6 +155,24 @@ plugin "beancount.plugins.implicit_prices"
 
         future_entries = [mp for mp in missing_prices if mp["requiredDate"] == future_date]
         assert len(future_entries) == 0
+
+    def test_get_missing_prices_command_uses_declared_commodity(self):
+        """The suggested bean-price command must point at the ledger file so bean-price resolves
+        the declared commodity (CORP), not use -e with the raw ticker symbol (CORP.US). -e has no
+        ledger context, so it would name the fetched price after the ticker instead, producing a
+        price directive for a commodity Beancount never uses (see issue with the missing-prices UI).
+        """
+        p_filtered = load_portfolio_str(LEDGER_CORP_WITH_PRICE_SOURCE, BEANGROW_CONFIG_CORP)
+        p = p_filtered.portfolio
+
+        required_date = datetime.date(2019, 6, 1)
+        p.pricer.required_prices[("CORP", required_date)].add(("USD", None, None))
+
+        _missing_prices, commands = p.get_missing_prices()
+
+        assert commands == [f"bean-price -d '{required_date}' '{p.filename}'"]
+        assert "-e" not in commands[0]
+        assert "CORP.US" not in commands[0]
 
     def test_cash_at(self):
         p = load_portfolio_str(
